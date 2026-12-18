@@ -564,42 +564,6 @@
             background: linear-gradient(to bottom, #54CAB5 33%, #9A184F 33%, #9A184F 66%, #ED3123 66%);
         }
 
-        .config-panel {
-            background: #2a2a2a;
-            padding: 20px;
-            border-radius: 0;
-            margin-bottom: 20px;
-            color: white;
-        }
-
-        .config-panel h3 {
-            margin-bottom: 10px;
-        }
-
-        .config-panel input {
-            width: 100%;
-            padding: 10px;
-            border: 1px solid #444;
-            background: #1a1a1a;
-            color: white;
-            border-radius: 0;
-            margin-bottom: 10px;
-        }
-
-        .config-panel button {
-            background: #2c5f2d;
-            color: white;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 0;
-            cursor: pointer;
-            font-size: 1em;
-        }
-
-        .config-panel button:hover {
-            background: #3d7a3e;
-        }
-
         @media (max-width: 768px) {
             .departure-item {
                 grid-template-columns: 70px 1fr 90px;
@@ -626,17 +590,6 @@
             <a href="https://www.transperth.wa.gov.au" target="_blank" class="service-updates-link">
                 Transperth Home
             </a>
-        </div>
-
-        <!-- Configuration Panel (only shown if API endpoint not set) -->
-        <div id="config-panel" class="config-panel" style="display: none;">
-            <h3>⚙️ Configuration Required</h3>
-            <p>Enter your backend API endpoint URL:</p>
-            <input type="text" id="api-endpoint" placeholder="http://localhost:5000" value="http://localhost:5000">
-            <button onclick="saveConfig()">Save & Connect</button>
-            <p style="font-size: 0.9em; margin-top: 10px; opacity: 0.7;">
-                Deploy the backend.py script on a server and enter its URL here.
-            </p>
         </div>
 
         <!-- Station Selector -->
@@ -815,7 +768,7 @@
         const REFRESH_INTERVAL = 35000; // 35 seconds
         const UPDATE_DISPLAY_INTERVAL = 10000; // 10 seconds
         const MIN_FETCH_INTERVAL = 15000; // 15 seconds - rate limit for manual refreshes
-        let API_ENDPOINT = localStorage.getItem('api_endpoint') || '';
+        const API_ENDPOINT = 'https://train-departures-backend-vercel.vercel.app'; // Backend URL (no trailing slash)
         let CURRENT_STATION_ID = localStorage.getItem('station_id') || '127'; // Default Perth
         let lastFetchedData = null;
         let lastFetchTime = 0; // Track last fetch time for rate limiting
@@ -876,6 +829,21 @@
         // Helper function to check if station needs split platform rendering (McIver, Claisebrook)
         function isSplitPlatformStation(stationId) {
             return stationId === '116' || stationId === '87'; // McIver, Claisebrook
+        }
+        
+        // Helper function to check if station groups departures by platform number
+        // (Platform 1 = "To Perth", Platform 2 = "From Perth") instead of backend direction
+        function isPlatformGroupedStation(stationId) {
+            return [
+                '86',  // City West
+                '150', // West Leederville
+                '140', // Subiaco
+                '95',  // Daglish
+                '136', // Shenton Park
+                '107', // Karrakatta
+                '112', // Loch Street
+                '90'   // Claremont
+            ].includes(stationId);
         }
         
         // Favourites management functions
@@ -1026,11 +994,7 @@
                 southSection.style.display = 'none';
             }
             
-            if (API_ENDPOINT) {
-                updateAllDepartures();
-            } else {
-                document.getElementById('config-panel').style.display = 'block';
-            }
+            updateAllDepartures();
         }
 
         function populateStationSelector() {
@@ -1242,16 +1206,6 @@
             }
         });
 
-        function saveConfig() {
-            const endpoint = document.getElementById('api-endpoint').value.trim();
-            if (endpoint) {
-                API_ENDPOINT = endpoint.replace(/\/$/, ''); // Remove trailing slash
-                localStorage.setItem('api_endpoint', API_ENDPOINT);
-                document.getElementById('config-panel').style.display = 'none';
-                updateAllDepartures();
-            }
-        }
-
         function getTimeDisplay(minutes) {
             if (minutes < 1) {
                 return { text: 'NOW', class: 'now' };
@@ -1354,6 +1308,8 @@
                     handleElizabethQuayStation(lastFetchedData);
                 } else if (isSplitPlatformStation(CURRENT_STATION_ID)) {
                     handleSplitPlatformStation(lastFetchedData);
+                } else if (isPlatformGroupedStation(CURRENT_STATION_ID)) {
+                    handlePlatformGroupedStation(lastFetchedData);
                 } else {
                     renderDepartures(lastFetchedData.perth, 'perth-departures');
                     renderDepartures(lastFetchedData.south, 'south-departures');
@@ -1370,11 +1326,6 @@
         }
 
         async function updateAllDepartures() {
-            if (!API_ENDPOINT) {
-                document.getElementById('config-panel').style.display = 'block';
-                return;
-            }
-
             const myToken = ++fetchToken;
 
             // Per-station rate limiting: reuse cached data if this station was fetched recently
@@ -1450,6 +1401,9 @@
                 } else if (isSplitPlatformStation(CURRENT_STATION_ID)) {
                     // Special handling for McIver and Claisebrook
                     handleSplitPlatformStation(data);
+                } else if (isPlatformGroupedStation(CURRENT_STATION_ID)) {
+                    // Group by platform number: Platform 1 = To Perth, Platform 2 = From Perth
+                    handlePlatformGroupedStation(data);
                 } else {
                     // Normal handling for other stations
                     renderDepartures(data.perth, 'perth-departures');
@@ -1479,12 +1433,28 @@
                         handleElizabethQuayStation(lastFetchedData);
                     } else if (isSplitPlatformStation(CURRENT_STATION_ID)) {
                         handleSplitPlatformStation(lastFetchedData);
+                    } else if (isPlatformGroupedStation(CURRENT_STATION_ID)) {
+                        handlePlatformGroupedStation(lastFetchedData);
                     } else {
                         renderDepartures(lastFetchedData.perth, 'perth-departures');
                         renderDepartures(lastFetchedData.south, 'south-departures');
                     }
                 }
             }
+        }
+
+        function handlePlatformGroupedStation(data) {
+            // Stations with two platforms: group by platform number rather than backend direction
+            // Platform 1 = "To Perth", Platform 2 = "From Perth"
+            const allDepartures = [...(data.perth || []), ...(data.south || [])];
+            
+            const toPerth = allDepartures.filter(dep => String(dep.platform) === '1');
+            const fromPerth = allDepartures.filter(dep => String(dep.platform) === '2');
+            toPerth.sort((a, b) => a.minutes - b.minutes);
+            fromPerth.sort((a, b) => a.minutes - b.minutes);
+            
+            renderDepartures(toPerth, 'perth-departures');
+            renderDepartures(fromPerth, 'south-departures');
         }
 
         function handleSplitPlatformStation(data) {
@@ -1955,6 +1925,8 @@
                     handleElizabethQuayStation(lastFetchedData);
                 } else if (isSplitPlatformStation(CURRENT_STATION_ID)) {
                     handleSplitPlatformStation(lastFetchedData);
+                } else if (isPlatformGroupedStation(CURRENT_STATION_ID)) {
+                    handlePlatformGroupedStation(lastFetchedData);
                 } else {
                     renderDepartures(lastFetchedData.perth, 'perth-departures');
                     renderDepartures(lastFetchedData.south, 'south-departures');
